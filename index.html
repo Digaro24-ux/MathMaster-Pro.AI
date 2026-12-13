@@ -14,30 +14,17 @@
         <p>100-Level Adaptive Math Trainer & Skill Tracker</p>
     </header>
 
-    <!-- AUTHENTICATION SCREEN -->
-    <div id="authView" class="card">
-        <h2>Student Registration & Login</h2>
-        <p style="color: var(--ink-soft); font-size: 0.9rem;">You must register or log in with your username and PIN to access the training modules.</p>
-        <div id="authError" class="feedback error"></div>
-        <label>Username</label>
-        <input type="text" id="usernameInput" placeholder="e.g. scholar123" autocomplete="off">
-        <label>PIN Code (Session Security)</label>
-        <input type="password" id="pinInput" placeholder="4-digit PIN" maxlength="6">
-        <button class="btn btn-primary" id="authBtn">Log In / Register & Enter</button>
-    </div>
-
     <!-- MAIN APP DASHBOARD -->
-    <div id="dashboardView" class="card hidden">
+    <div id="dashboardView" class="card">
         <div class="session-bar">
-            <span id="sessionUser">User: --</span>
-            <span id="sessionLoginTime">In: --</span>
-            <span id="sessionLogoutRecord">Out: Active</span>
-            <button class="btn" style="background:var(--rust); color:#fff; padding:4px 10px; font-size:0.75rem;" id="logoutBtn">Log Out</button>
+            <span id="sessionUser">Student: MathMaster</span>
+            <span id="sessionLoginTime">Session: Active</span>
+            <span id="sessionLogoutRecord">Score: 0</span>
         </div>
 
         <h2>Select Math Operation</h2>
         <p style="color:var(--ink-soft); font-size:0.9rem;">Choose a category to master through 100 progressive levels.</p>
-        
+
         <div class="grid-4">
             <div class="op-card" onclick="app.selectCategory('add')">
                 <h3>Addition (+)</h3>
@@ -59,14 +46,7 @@
 
         <div class="op-card ai-card" id="openAiBtn" style="margin-top:14px; cursor:pointer;">
             <h3>Ask Garo (AI Tutor)</h3>
-            <p>Type any math question and get a step-by-step answer.</p>
-        </div>
-
-        <div style="margin-top: 25px; border-top: 1px solid var(--line); padding-top: 15px;">
-            <h3 style="font-size: 1rem; color: var(--teal-deep); margin-bottom: 8px;">Recent Session Activity Log</h3>
-            <div id="sessionHistoryBox" style="font-size: 0.82rem; color: var(--ink-soft); max-height: 100px; overflow-y: auto; background: #fff; padding: 8px; border-radius: var(--radius); border: 1px solid var(--line);">
-                No previous sessions recorded.
-            </div>
+            <p>Ask any math question and get a step-by-step answer from Garo.</p>
         </div>
     </div>
 
@@ -74,7 +54,7 @@
     <div id="levelView" class="card hidden">
         <button class="btn btn-ghost" onclick="app.showDashboard()" style="margin-bottom: 15px;">← Back to Categories</button>
         <h2 id="levelCategoryTitle">Category Levels</h2>
-        
+
         <div class="lesson-box" id="lessonContent">
             <strong>Micro-Lesson & Guide:</strong> <span id="lessonText">Loading...</span>
         </div>
@@ -100,9 +80,9 @@
             <input type="number" id="answerInput" placeholder="Type answer..." autocomplete="off">
             <button class="btn btn-secondary" id="submitAnswerBtn" style="height: 48px;">Submit</button>
         </div>
-        
+
         <div class="feedback" id="quizFeedback"></div>
-        
+
         <!-- Study Working Box (Appears after 2 failed attempts) -->
         <div id="workingContainer" class="working-box hidden"></div>
 
@@ -131,7 +111,427 @@
     </div>
 </div>
 
-<script src="script.js"></script>
-<script src="ai-tutor.js"></script>
+<script>
+const GARO_CONFIG = {
+    // Full URL from your Caddyfile's {$API_DOMAIN} + /api/v1/chat/completions
+    // Example: "https://api.garo-ai.example/api/v1/chat/completions"
+    endpoint: "",
+    // Your Garo API key starting with "dgk_"
+    apiKey: "",
+    // Supported aliases: "garo-chat", "garo-think", "garo-code"
+    model: "garo-chat",
+    timeoutMs: 25000
+};
+
+const app = {
+    state: {
+        unlocked: { add: 1, sub: 1, mul: 1, div: 1 },
+        score: 0
+    },
+    currentCategory: 'add',
+    currentLevel: 1,
+    streak: 0,
+    targetStreak: 5,
+    wrongAttempts: 0,
+    currentProblem: { a: 0, b: 0, answer: 0, op: '+' },
+
+    categories: {
+        add: {
+            name: 'Addition (+)',
+            symbol: '+',
+            lesson: 'Combine numbers by place value (ones, tens, hundreds). When a column sums to 10 or more, carry the tens digit to the next column left.'
+        },
+        sub: {
+            name: 'Subtraction (-)',
+            symbol: '-',
+            lesson: 'Find the difference between numbers starting from the ones place. If the top digit is smaller than the bottom digit, borrow 10 from the next column left.'
+        },
+        mul: {
+            name: 'Multiplication (×)',
+            symbol: '×',
+            lesson: 'Multiplication is repeated addition. Break multi-digit numbers into place values (e.g., 23 × 14 = 23 × 10 + 23 × 4) and sum the partial products.'
+        },
+        div: {
+            name: 'Division (÷)',
+            symbol: '÷',
+            lesson: 'Split a number into equal groups. Use the long-division cycle: Divide, Multiply, Subtract, and Bring Down.'
+        }
+    },
+
+    init() {
+        const saved = localStorage.getItem('mm_progress_v1');
+        if (saved) {
+            try {
+                const parsed = JSON.parse(saved);
+                this.state.unlocked = { ...this.state.unlocked, ...(parsed.unlocked || {}) };
+                this.state.score = Number(parsed.score) || 0;
+            } catch (_) {}
+        }
+
+        document.getElementById('submitAnswerBtn').addEventListener('click', () => this.checkAnswer());
+        document.getElementById('answerInput').addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') this.checkAnswer();
+        });
+        document.getElementById('openAiBtn').addEventListener('click', () => this.showAiView());
+        document.getElementById('aiBackBtn').addEventListener('click', () => this.showDashboard());
+
+        aiTutor.init();
+        this.showDashboard();
+    },
+
+    saveProgress() {
+        localStorage.setItem('mm_progress_v1', JSON.stringify(this.state));
+    },
+
+    switchView(viewId) {
+        ['dashboardView', 'levelView', 'quizView', 'aiView'].forEach(id => {
+            document.getElementById(id).classList.add('hidden');
+        });
+        document.getElementById(viewId).classList.remove('hidden');
+    },
+
+    showDashboard() {
+        this.switchView('dashboardView');
+        document.getElementById('sessionLogoutRecord').textContent = `Score: ${this.state.score}`;
+        ['add', 'sub', 'mul', 'div'].forEach(cat => {
+            document.getElementById('prog-' + cat).textContent = this.state.unlocked[cat] || 1;
+        });
+    },
+
+    selectCategory(cat) {
+        this.currentCategory = cat;
+        this.showLevels();
+    },
+
+    showLevels() {
+        this.switchView('levelView');
+        const info = this.categories[this.currentCategory];
+        document.getElementById('levelCategoryTitle').textContent = info.name + ' — Level Select';
+        document.getElementById('lessonText').textContent = info.lesson;
+
+        const grid = document.getElementById('levelGridContainer');
+        grid.innerHTML = '';
+        const maxUnlocked = this.state.unlocked[this.currentCategory] || 1;
+
+        for (let i = 1; i <= 100; i++) {
+            const btn = document.createElement('button');
+            btn.className = 'level-btn';
+            btn.textContent = i;
+            if (i < maxUnlocked) {
+                btn.classList.add('completed');
+            } else if (i === maxUnlocked) {
+                btn.classList.add('current');
+            } else {
+                btn.classList.add('locked');
+                btn.disabled = true;
+            }
+            btn.onclick = () => this.startLevel(i);
+            grid.appendChild(btn);
+        }
+    },
+
+    startLevel(lvl) {
+        this.currentLevel = lvl;
+        this.streak = 0;
+        this.wrongAttempts = 0;
+        this.switchView('quizView');
+        document.getElementById('quizLevelIndicator').textContent = `${this.categories[this.currentCategory].name} · Level ${lvl}`;
+        document.getElementById('quizScore').textContent = this.state.score;
+        document.getElementById('celebrationContainer').innerHTML = '';
+        this.generateProblem();
+    },
+
+    generateProblem() {
+        const lvl = this.currentLevel;
+        const cat = this.currentCategory;
+        let a, b, answer;
+
+        const rand = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
+
+        if (cat === 'add') {
+            const maxVal = Math.min(10 + lvl * 12, 1500);
+            a = rand(Math.max(1, Math.floor(maxVal * 0.2)), maxVal);
+            b = rand(Math.max(1, Math.floor(maxVal * 0.2)), maxVal);
+            answer = a + b;
+        } else if (cat === 'sub') {
+            const maxVal = Math.min(12 + lvl * 12, 1500);
+            b = rand(1, Math.floor(maxVal * 0.8));
+            a = b + rand(1, maxVal);
+            answer = a - b;
+        } else if (cat === 'mul') {
+            const maxA = Math.min(5 + Math.ceil(lvl * 0.9), 99);
+            const maxB = Math.min(5 + Math.ceil(lvl * 0.4), 45);
+            a = rand(2, maxA);
+            b = rand(2, maxB);
+            answer = a * b;
+        } else if (cat === 'div') {
+            const maxDivisor = Math.min(4 + Math.ceil(lvl * 0.3), 35);
+            const maxQuotient = Math.min(5 + Math.ceil(lvl * 0.8), 85);
+            b = rand(2, maxDivisor);
+            answer = rand(2, maxQuotient);
+            a = b * answer;
+        }
+
+        this.currentProblem = { a, b, answer, op: this.categories[cat].symbol };
+        this.wrongAttempts = 0;
+
+        document.getElementById('problemDisplay').textContent = `${a} ${this.currentProblem.op} ${b} = ?`;
+        document.getElementById('answerInput').value = '';
+        document.getElementById('answerInput').focus();
+        document.getElementById('quizFeedback').style.display = 'none';
+        document.getElementById('workingContainer').classList.add('hidden');
+        document.getElementById('targetStreakInfo').textContent = `Correct answers to clear level: ${this.streak} / ${this.targetStreak}`;
+    },
+
+    checkAnswer() {
+        const inputEl = document.getElementById('answerInput');
+        const userVal = parseInt(inputEl.value, 10);
+        const fb = document.getElementById('quizFeedback');
+
+        if (isNaN(userVal)) {
+            fb.className = 'feedback error';
+            fb.textContent = 'Please enter a valid number.';
+            fb.style.display = 'block';
+            return;
+        }
+
+        if (userVal === this.currentProblem.answer) {
+            this.streak++;
+            this.state.score += 10 * this.currentLevel;
+            this.saveProgress();
+            document.getElementById('quizScore').textContent = this.state.score;
+
+            fb.className = 'feedback success';
+            fb.textContent = 'Correct! Well done.';
+            fb.style.display = 'block';
+
+            if (this.streak >= this.targetStreak) {
+                this.completeLevel();
+            } else {
+                setTimeout(() => this.generateProblem(), 750);
+            }
+        } else {
+            this.wrongAttempts++;
+            this.streak = 0;
+            document.getElementById('targetStreakInfo').textContent = `Correct answers to clear level: 0 / ${this.targetStreak}`;
+
+            fb.className = 'feedback error';
+            fb.textContent = `Not quite. Try again! (Attempt ${this.wrongAttempts})`;
+            fb.style.display = 'block';
+
+            if (this.wrongAttempts >= 2) {
+                this.showWorkedSolution();
+            }
+        }
+    },
+
+    showWorkedSolution() {
+        const { a, b, answer, op } = this.currentProblem;
+        const box = document.getElementById('workingContainer');
+        let steps = '';
+
+        if (op === '+') {
+            steps = `Break by place value: (${Math.floor(a/10)*10} + ${a%10}) + (${Math.floor(b/10)*10} + ${b%10}) = <strong>${answer}</strong>`;
+        } else if (op === '-') {
+            steps = `Count up from ${b} to ${a}, or subtract place by place: ${a} - ${b} = <strong>${answer}</strong>`;
+        } else if (op === '×') {
+            const tens = Math.floor(b / 10) * 10;
+            const ones = b % 10;
+            steps = tens > 0
+                ? `Split ${b} into ${tens} + ${ones}: (${a} × ${tens} = ${a*tens}) + (${a} × ${ones} = ${a*ones}) = <strong>${answer}</strong>`
+                : `Add ${a} together ${b} times = <strong>${answer}</strong>`;
+        } else {
+            steps = `Ask: What number multiplied by ${b} gives ${a}? Since ${b} × ${answer} = ${a}, the answer is <strong>${answer}</strong>`;
+        }
+
+        box.innerHTML = `<strong>Step-by-Step Guide:</strong><br>${steps}`;
+        box.classList.remove('hidden');
+    },
+
+    completeLevel() {
+        const unlocked = this.state.unlocked[this.currentCategory];
+        if (this.currentLevel === unlocked && unlocked < 100) {
+            this.state.unlocked[this.currentCategory] = unlocked + 1;
+            this.saveProgress();
+        }
+
+        const celeb = document.getElementById('celebrationContainer');
+        celeb.innerHTML = `
+            <div style="background: #e6f4ea; border: 1px solid #34a853; color: #137333; padding: 12px; border-radius: 8px; margin-bottom: 14px; text-align: center;">
+                <strong>Level ${this.currentLevel} Cleared!</strong><br>
+                ${this.currentLevel < 100 ? `<button class="btn btn-primary" style="margin-top:8px;" onclick="app.startLevel(${this.currentLevel + 1})">Next Level (${this.currentLevel + 1}) →</button>` : 'You mastered all 100 levels!'}
+            </div>
+        `;
+    },
+
+    showAiView() {
+        this.switchView('aiView');
+        this.updateStatusBadge(Boolean(GARO_CONFIG.endpoint && GARO_CONFIG.apiKey));
+        const chat = document.getElementById('aiChat');
+        if (!chat.innerHTML.trim()) {
+            aiTutor.addMessage('bot', 'Hello! I am Garo. Ask me any math question and I will walk you through it step by step.');
+        }
+    },
+
+    updateStatusBadge(onlineMode) {
+        const badge = document.getElementById('aiStatus');
+        if (!badge) return;
+        badge.textContent = onlineMode ? 'GARO AI connected' : 'Offline tutor mode';
+        badge.className = onlineMode ? 'ai-status online' : 'ai-status offline';
+    }
+};
+
+const aiTutor = {
+    history: [],
+
+    init() {
+        const sendBtn = document.getElementById('aiSend');
+        const input = document.getElementById('aiInput');
+
+        sendBtn.addEventListener('click', () => this.handleSend());
+        input.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                this.handleSend();
+            }
+        });
+
+        document.querySelectorAll('.ai-chip').forEach(chip => {
+            chip.addEventListener('click', () => {
+                input.value = chip.getAttribute('data-q');
+                this.handleSend();
+            });
+        });
+    },
+
+    escapeHtml(str) {
+        return String(str)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+    },
+
+    async handleSend() {
+        const input = document.getElementById('aiInput');
+        const text = input.value.trim();
+        if (!text) return;
+
+        this.addMessage('user', this.escapeHtml(text));
+        this.history.push({ role: 'user', content: text });
+        input.value = '';
+
+        const thinkingId = this.addMessage('bot', '<em>Garo is thinking…</em>');
+
+        let reply = null;
+        if (GARO_CONFIG.endpoint && GARO_CONFIG.apiKey) {
+            reply = await this.askGaro(text);
+        }
+
+        if (!reply) {
+            reply = this.solveOffline(text);
+        }
+
+        const thinkingEl = document.getElementById(thinkingId);
+        if (thinkingEl) {
+            thinkingEl.remove();
+        }
+
+        this.addMessage('bot', reply);
+        this.history.push({ role: 'assistant', content: reply.replace(/<[^>]+>/g, '') });
+        if (this.history.length > 10) {
+            this.history = this.history.slice(-10);
+        }
+    },
+
+    async askGaro(message) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), GARO_CONFIG.timeoutMs);
+
+        try {
+            const res = await fetch(GARO_CONFIG.endpoint, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${GARO_CONFIG.apiKey}`
+                },
+                body: JSON.stringify({
+                    model: GARO_CONFIG.model,
+                    stream: false,
+                    temperature: 0.3,
+                    messages: [
+                        {
+                            role: 'system',
+                            content: 'You are Garo, a clear and encouraging math tutor. Answer questions step by step.'
+                        },
+                        ...this.history.slice(-6),
+                        { role: 'user', content: message }
+                    ]
+                }),
+                signal: controller.signal
+            });
+            if (!res.ok) {
+                app.updateStatusBadge(false);
+                return null;
+            }
+            const data = await res.json();
+            const content = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+            if (!content || typeof content !== 'string') {
+                app.updateStatusBadge(false);
+                return null;
+            }
+            app.updateStatusBadge(true);
+            return this.escapeHtml(content.trim()).replace(/\n/g, '<br>');
+        } catch (_) {
+            app.updateStatusBadge(false);
+            return null;
+        } finally {
+            clearTimeout(timer);
+        }
+    },
+
+    addMessage(sender, htmlText) {
+        const chat = document.getElementById('aiChat');
+        const div = document.createElement('div');
+        const id = 'msg_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
+        div.id = id;
+        div.className = `ai-msg ${sender}`;
+        div.style.marginBottom = '10px';
+        div.style.padding = '10px 12px';
+        div.style.borderRadius = '8px';
+        div.style.background = sender === 'user' ? '#e8f0fe' : '#f8f9fa';
+        div.style.border = '1px solid #dadce0';
+        div.innerHTML = `<strong>${sender === 'user' ? 'You' : 'Garo'}:</strong><br>${htmlText}`;
+        chat.appendChild(div);
+        chat.scrollTop = chat.scrollHeight;
+        return id;
+    },
+
+    solveOffline(query) {
+        const q = query.toLowerCase();
+        const match = q.match(/(-?\d+(?:\.\d+)?)\s*([+\-*/x×÷])\s*(-?\d+(?:\.\d+)?)/);
+        if (match) {
+            const a = parseFloat(match[1]);
+            const rawOp = match[2];
+            const b = parseFloat(match[3]);
+
+            if (rawOp === '+') return `<strong>${a} + ${b} = ${a + b}</strong><br>Add the digits by place value from right to left, carrying 10s when needed.`;
+            if (rawOp === '-') return `<strong>${a} - ${b} = ${a - b}</strong><br>Subtract from right to left, borrowing from the next column left if the top digit is smaller.`;
+            if (rawOp === '*' || rawOp === 'x' || rawOp === '×') return `<strong>${a} × ${b} = ${a * b}</strong><br>Multiply ${a} by ${b} (repeated addition of ${a}, ${b} times).`;
+            if (rawOp === '/' || rawOp === '÷') {
+                if (b === 0) return 'Division by zero is undefined.';
+                const qVal = Math.floor(a / b);
+                const rVal = a % b;
+                return rVal === 0
+                    ? `<strong>${a} ÷ ${b} = ${qVal}</strong>`
+                    : `<strong>${a} ÷ ${b} = ${qVal} remainder ${rVal}</strong>`;
+            }
+        }
+        return 'Garo AI is currently offline or unconfigured. Once your GARO_CONFIG endpoint and API key are set, I can answer open-ended math questions here.';
+    }
+};
+
+document.addEventListener('DOMContentLoaded', () => app.init());
+</script>
 </body>
 </html>
