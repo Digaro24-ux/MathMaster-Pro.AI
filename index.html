@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>MathMaster'Pro.AI — 100-Level Interactive Math Tutor</title>
     <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="ai-tutor.css">
 </head>
 <body>
 <div class="container">
@@ -56,6 +57,11 @@
             </div>
         </div>
 
+        <div class="op-card ai-card" id="openAiBtn" style="margin-top:14px; cursor:pointer;">
+            <h3>Ask Garo (AI Tutor)</h3>
+            <p>Type any math question and get a step-by-step answer.</p>
+        </div>
+
         <div style="margin-top: 25px; border-top: 1px solid var(--line); padding-top: 15px;">
             <h3 style="font-size: 1rem; color: var(--teal-deep); margin-bottom: 8px;">Recent Session Activity Log</h3>
             <div id="sessionHistoryBox" style="font-size: 0.82rem; color: var(--ink-soft); max-height: 100px; overflow-y: auto; background: #fff; padding: 8px; border-radius: var(--radius); border: 1px solid var(--line);">
@@ -102,8 +108,30 @@
 
         <p style="text-align:center; font-size:0.85rem; color:var(--ink-soft); margin-top:15px;" id="targetStreakInfo">Correct answers to clear level: 0 / 5</p>
     </div>
+
+    <!-- ASK GARO: AI TUTOR -->
+    <div id="aiView" class="card hidden">
+        <button class="btn btn-ghost" id="aiBackBtn" style="margin-bottom: 12px;">← Back to Categories</button>
+        <div class="ai-head">
+            <h2>Ask Garo, your AI Math Tutor</h2>
+            <span class="ai-status offline" id="aiStatus">Offline tutor mode</span>
+        </div>
+        <div class="ai-chips">
+            <button class="ai-chip" data-q="How do I do long division?">How do I do long division?</button>
+            <button class="ai-chip" data-q="What is 23 x 14?">What is 23 × 14?</button>
+            <button class="ai-chip" data-q="Tips for subtraction with borrowing">Subtraction tips</button>
+            <button class="ai-chip" data-q="157 / 12">157 ÷ 12</button>
+        </div>
+        <div class="ai-chat" id="aiChat" aria-live="polite"></div>
+        <div class="ai-input-row">
+            <textarea id="aiInput" placeholder="Type your math question… (Enter to send)" maxlength="600"></textarea>
+            <button class="btn btn-secondary" id="aiSend">Send</button>
+        </div>
+        <p class="ai-note">Part of the GARO AI family · AI can make mistakes, so double-check important answers.</p>
+    </div>
 </div>
 
 <script src="script.js"></script>
+<script src="ai-tutor.js"></script>
 </body>
 </html>
